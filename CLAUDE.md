@@ -28,13 +28,14 @@
   兩支腳本用 include_str! 編進執行檔，`transcript-studio --start / --stop`（src/launch.rs）執行它們，所以改完腳本要重新編譯；Cargo.toml `include` 要有 start.sh、stop.sh。新增啟動參數只改 start.sh 的 `OPTIONS` 清單。
 - 沒有使用者同意，不要 push tag 或建立 Release；不要自動執行 `trust --install`。
 
-## 逐字稿（從 sermon-proof 移植；規畫見 `doc/porting-plan.md`）
+## 逐字稿（從 sermon-proof 移植；現行規格見 `ai-log/2026/s4/261228i_*`）
+- 前身 sermon-proof 不再維護；背景與取捨理由都在 `ai-log/`，不要假設讀得到原專案。
 - **忠實**：不摘要、不潤稿、不自動改字、不自動標記「已人工確認」。「……」與「...」是停頓或未完成句，不是刪節。
 - **Round-trip**：未改動就讀入再寫出，必須與原檔逐位元組相同（BOM、CRLF／LF 混用、結尾有無換行）。只動被編輯段落的文字。改解析／輸出後必須跑 `cargo test`。
 - **存檔安全**：第一次存檔前複製 `X.orig.md`／`X.orig.vtt`（之後不覆蓋）；先寫同資料夾暫存檔再 rename；磁碟 hash 不符就拒絕（409）。
 - **`.md` 是唯一來源**，`.vtt` 是由它產生的衍生副本。`vtt::Vtt` 是有損讀寫器，不可拿來存使用者的檔案。
 - 時間戳、檔名的 regex 用 `[0-9]`，不要用 `\d`（Rust 預設會比對全形數字）。切行不要用 `str::lines()`。
-- 原專案與真實講道語料唯讀。`testdata/` 只放合成樣本（本 repo 會公開），`.gitattributes` 讓它們不做換行轉換。
+- 真實講道語料唯讀。`testdata/` 只放合成樣本（本 repo 會公開），`.gitattributes` 讓它們不做換行轉換。
 
 ## 測試
 - `TRANSCRIPT_STUDIO_CORPUS=<資料夾> cargo test corpus`：對真實語料做 round-trip（唯讀）。

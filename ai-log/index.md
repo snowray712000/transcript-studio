@@ -2,7 +2,8 @@
 
 說「更新文件」時新增；每條一份 log，新的加在最後。
 
-2026-10-26～11-02 的紀錄改寫自原專案 sermon-proof（Go）的 ai-log：保留當時的思路，各篇末段註明改寫到 Rust 之後的差異。
+要知道**現在**的行為，先讀 `261228i`。
+2026-10-26～11-02 是 Go 版前身 sermon-proof 的紀錄（中文摘要＋改寫後的差異＋原文全文）；原專案不再維護，這裡就是完整紀錄。
 
 - [2026/s4/261026a_transcript_format_survey_and_design.md](2026/s4/261026a_transcript_format_survey_and_design.md) — 普查真實逐字稿格式與核可的設計決定。
   Keywords: CRLF, 疑似標記, round-trip, review.json, .orig.md, 待人工確認清單
@@ -24,6 +25,8 @@
   Keywords: suspects.ts, 疑似, 解除
 - [2026/s4/261101c_edit_candidate_text_before_release.md](2026/s4/261101c_edit_candidate_text_before_release.md) — 右側清單直接改候選字再解除。
   Keywords: suspects.ts, drafts, 解除
+- [2026/s4/261101d_new_project_bootstrap_prompt.md](2026/s4/261101d_new_project_bootstrap_prompt.md) — 開發作法整理成新專案 prompt；含沒移植的打包／npm 工具行為。
+  Keywords: bootstrap, tools/release, tools/npmpack, SHA256SUMS, ai-log 規則
 - [2026/s4/261102a_unify_n59_file_naming.md](2026/s4/261102a_unify_n59_file_naming.md) — 語料檔名統一成 `.orig.md` 慣例（沒改程式）。
   Keywords: 命名, -manual, -ver1, pair.rs
 - [2026/s4/261102b_webvtt_intermediate_format_and_converter.md](2026/s4/261102b_webvtt_intermediate_format_and_converter.md) — WebVTT 中間格式與轉換器。
@@ -52,3 +55,7 @@
   Keywords: Safari, WebKit, mp3.rs, Xing, Info, TOC, 互相關
 - [2026/s4/261228h_migrate_ai_logs.md](2026/s4/261228h_migrate_ai_logs.md) — 把原專案 ai-log 改寫進本專案。
   Keywords: ai-log, index.md
+- [2026/s4/261228i_baseline_current_spec.md](2026/s4/261228i_baseline_current_spec.md) — 現行規格：格式、存檔、匯出、音檔、API、找檔、前端。
+  Keywords: spec, baseline, API, regex, review.json, Xing, locate, export-vtt
+- [2026/s4/261228j_make_logs_self_contained.md](2026/s4/261228j_make_logs_self_contained.md) — 紀錄附上原文全文，不再依賴原專案。
+  Keywords: ai-log, sermon-proof

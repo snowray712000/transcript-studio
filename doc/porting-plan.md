@@ -1,7 +1,7 @@
 # 移植規畫：sermon-proof（Go）→ transcript-studio（Rust）
 
 來源：原專案 sermon-proof（v1.5.0，`go test ./...` 於 2026-12-28 通過）。
-來源專案全程**唯讀**；它的 `ai-log/index.md`、`ai-log/2026/s4/1102f_*`、`prompt-vtt-support.md` 目前尚未 commit。
+本文件是移植當時的規畫。原專案之後不再維護；需要的背景都在 `ai-log/`。
 
 ## 1. 目標與範圍
 
@@ -114,7 +114,7 @@
 ## 8. 待決定
 
 1. **沒有畫面的主機怎麼開檔？** 本專案目標包含 ssh 上的 Ubuntu，但原版靠系統選檔視窗與拖曳（找的是伺服器的磁碟），遠端用不了。建議：階段 0–7 先做對等版（命令列帶檔名 + 同資料夾切換可用），之後加網頁檔案瀏覽器，限定在 `--root` 指定的資料夾內。
-2. **npm 發佈（`@fhlnet/sermon-proof`）要不要延續？** 建議不延續，用本專案的 `install.sh` / `install.ps1` / binstall。
+2. **npm 發佈**：可能之後加，未定；若加，名稱用 `transcript-studio`，不沿用舊名。見 `doc/todo.md`。
 
 ## 9. 不帶進本 repo 的東西
 
