@@ -1,0 +1,2 @@
+# round-trip 測試樣本要逐位元組保留
+testdata/** -text

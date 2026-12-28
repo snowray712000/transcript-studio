@@ -13,7 +13,8 @@
 #        Bearer → 成功，約 2 秒內同一個 port 回報新版，複本 --version 為新版
 #      再用 session cookie + 標頭跑一次、本機（https://localhost）不帶憑證跑一次。
 #   5. install.sh 對同一個假 server 安裝到暫存目錄。
-# 設定檔與憑證放在工作目錄（XDG_CONFIG_HOME / XDG_DATA_HOME），不動到使用者真正的設定。
+# 另外檢查：逐字稿端點遠端未登入 401、選檔端點遠端 403、更新重啟後自動開回原本的逐字稿。
+# 設定檔與憑證放在工作目錄（Linux：XDG_CONFIG_HOME / XDG_DATA_HOME；macOS：HOME），不動到使用者真正的設定。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -35,10 +36,12 @@ NEW_BIN=$ROOT/target/release/$APP
 [ -x "$NEW_BIN" ] || { echo "請先 cargo build --release" >&2; exit 1; }
 "$NEW_BIN" --version | grep -q "$NEW_VER" || { echo "target/release 的版本不是 ${NEW_VER}，請重新 build" >&2; exit 1; }
 
-export XDG_CONFIG_HOME=$WORK/config
-export XDG_DATA_HOME=$WORK/data
-TARGET=x86_64-unknown-linux-musl
-case "$(uname -m)" in aarch64 | arm64) TARGET=aarch64-unknown-linux-musl ;; esac
+ARCH=x86_64
+case "$(uname -m)" in aarch64 | arm64) ARCH=aarch64 ;; esac
+case "$(uname -s)" in
+  Darwin) TARGET=$ARCH-apple-darwin ;;
+  *) TARGET=$ARCH-unknown-linux-musl ;;
+esac
 
 # ---------------------------------------------------------------- 1. 新版 Release 檔
 REL=$WORK/release
@@ -48,7 +51,8 @@ pkg=$APP-v$NEW_VER-$TARGET
 mkdir -p "$WORK/pkg/$pkg"
 cp "$NEW_BIN" README.md "$WORK/pkg/$pkg/"
 tar czf "$REL/dl/$pkg.tar.gz" -C "$WORK/pkg" "$pkg"
-(cd "$REL/dl" && sha256sum "$pkg.tar.gz" >"$pkg.tar.gz.sha256")
+if command -v sha256sum >/dev/null 2>&1; then SHA256=(sha256sum); else SHA256=(shasum -a 256); fi
+(cd "$REL/dl" && "${SHA256[@]}" "$pkg.tar.gz" >"$pkg.tar.gz.sha256")
 size=$(wc -c <"$REL/dl/$pkg.tar.gz" | tr -d ' ')
 
 # ---------------------------------------------------------------- 2. 舊版
@@ -57,10 +61,28 @@ if [ ! -x "$OLD_SRC/target/release/$APP" ] || ! "$OLD_SRC/target/release/$APP" -
   echo "編譯舊版 $OLD_VER …"
   mkdir -p "$OLD_SRC"
   tar cf - --exclude=./target --exclude=./web/node_modules --exclude=./.git . | tar xf - -C "$OLD_SRC"
-  sed -i.bak "0,/^version = \"$NEW_VER\"/s//version = \"$OLD_VER\"/" "$OLD_SRC/Cargo.toml"
+  # 只改第一個 version（macOS 的 sed 沒有 0,/re/）
+  awk -v old="$OLD_VER" '!done && /^version *=/ { $0 = "version = \"" old "\""; done = 1 } { print }' \
+    Cargo.toml >"$OLD_SRC/Cargo.toml"
   (cd "$OLD_SRC" && cargo build --release --quiet)
 fi
 OLD_BUILD=$OLD_SRC/target/release/$APP
+
+# 編譯完才隔離：之後啟動的程式，設定與資料都放在工作目錄
+if [ "$(uname -s)" = Darwin ]; then
+  export HOME=$WORK/home
+  CONFIG_DIR="$HOME/Library/Application Support"
+  DATA_DIR=$CONFIG_DIR
+else
+  export XDG_CONFIG_HOME=$WORK/config XDG_DATA_HOME=$WORK/data
+  CONFIG_DIR=$XDG_CONFIG_HOME
+  DATA_DIR=$XDG_DATA_HOME
+fi
+rm -rf "$CONFIG_DIR/$APP" "$DATA_DIR/$APP"
+DOCS=$WORK/docs
+rm -rf "$DOCS"
+mkdir -p "$DOCS"
+cp testdata/sample-ver1.md "$DOCS/"
 
 # ---------------------------------------------------------------- 3. 假 release server
 FPORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
@@ -88,9 +110,9 @@ trap cleanup EXIT
 COPY=$WORK/copy/$APP
 mkdir -p "$WORK/copy"
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-LANIP=$(hostname -I 2>/dev/null | awk '{print $1}')
+LANIP=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
 [ -n "$LANIP" ] || LANIP=$(ipconfig getifaddr en0)
-CA=$XDG_DATA_HOME/$APP/tls/ca.crt
+CA=$DATA_DIR/$APP/tls/ca.crt
 REMOTE="https://$LANIP:$PORT"
 RESOLVE=(--cacert "$CA" --resolve "$LANIP:$PORT:127.0.0.1")
 pass=0
@@ -104,7 +126,7 @@ expect() { # expect <說明> <預期 status> <實際 status>
 start_old() { # start_old [環境變數...]
   cp "$OLD_BUILD" "$COPY"
   "$COPY" --version | grep -q "$OLD_VER" || { echo "複本版本錯誤" >&2; exit 1; }
-  env "$@" "$COPY" --https --port "$PORT" >>"$WORK/server.log" 2>&1 &
+  env "$@" "$COPY" --https --port "$PORT" --no-open "$DOCS/sample-ver1.md" >>"$WORK/server.log" 2>&1 &
   SERVER_PID=$!
   for _ in $(seq 50); do
     curl -fsS "${RESOLVE[@]}" "$REMOTE/api/health" >/dev/null 2>&1 && return 0
@@ -138,10 +160,15 @@ echo "== 第 1 輪：遠端（curl --resolve $LANIP:$PORT:127.0.0.1）"
 : >"$WORK/server.log"
 start_old TRANSCRIPT_STUDIO_ADMIN_PASSWORD="$PW"
 grep -q "已更新管理密碼" "$WORK/server.log" && ok "啟動時收到密碼環境變數並寫入雜湊" || bad "沒有寫入密碼雜湊"
-grep -rq "$PW" "$XDG_CONFIG_HOME" && bad "設定檔裡有明文密碼" || ok "設定檔裡沒有明文密碼"
+grep -rq "$PW" "$CONFIG_DIR/$APP" && bad "設定檔裡有明文密碼" || ok "設定檔裡沒有明文密碼"
 
 expect "GET /api/auth（遠端）" 200 "$(code "${RESOLVE[@]}" "$REMOTE/api/auth")"
 grep -q '"local":false' "$WORK/last-body" && ok "被判定為遠端" || bad "沒被判定為遠端: $(cat "$WORK/last-body")"
+for p in state siblings audio; do
+  expect "GET /api/$p（遠端未登入）" 401 "$(code "${RESOLVE[@]}" "$REMOTE/api/$p")"
+done
+expect "POST /api/save（遠端未登入）" 401 "$(code "${RESOLVE[@]}" -X POST -H "$HDR" -d '{}' "$REMOTE/api/save")"
+expect "POST /api/pick-md（遠端，即使有密碼）" 403 "$(code "${RESOLVE[@]}" -X POST -H "Authorization: Bearer $PW" "$REMOTE/api/pick-md")"
 expect "GET /api/update（訪客）" 200 "$(code "${RESOLVE[@]}" "$REMOTE/api/update")"
 grep -q '"hasUpdate":true' "$WORK/last-body" && grep -q '"canApply":false' "$WORK/last-body" \
   && ok "訪客 hasUpdate=true、canApply=false" || bad "訪客 /api/update: $(cat "$WORK/last-body")"
@@ -167,6 +194,8 @@ rm -f "$JAR"
 expect "POST /api/login" 200 "$(code "${RESOLVE[@]}" -c "$JAR" -X POST -H "$HDR" -H 'Content-Type: application/json' -d "{\"password\":\"$PW\"}" "$REMOTE/api/login")"
 expect "POST /api/update cookie + 標頭" 200 "$(code "${RESOLVE[@]}" -b "$JAR" -X POST -H "$HDR" "$REMOTE/api/update")"
 wait_new
+expect "重啟後 GET /api/state" 200 "$(code "${RESOLVE[@]}" -H "Authorization: Bearer $PW" "$REMOTE/api/state")"
+grep -q '"mdName":"sample-ver1.md"' "$WORK/last-body" && ok "重啟後自動開回原本的逐字稿" || bad "重啟後沒開回: $(head -c 200 "$WORK/last-body")"
 stop_server
 
 echo "== 第 3 輪：本機 https://localhost 不帶任何憑證"

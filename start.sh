@@ -251,7 +251,7 @@ check_hosts "$START_HOST"
 } >"$STATE_FILE"
 
 # ---------------------------------------------------------------- 啟動
-ARGS=()
+ARGS=(--no-open) # 背景執行不開瀏覽器
 for opt in "${OPTIONS[@]}"; do
   IFS='|' read -r var prompt def flag choices <<<"$opt"
   ARGS+=("$flag" "${!var}")

@@ -1,9 +1,9 @@
 # transcript-studio
 
-transcript-studio 專案，用 Rust（axum + tokio）寫成，內嵌網頁介面（Vite + TypeScript），**單一執行檔**。
+邊聽音檔邊人工校對講道逐字稿，直接修改 `.md` / `.vtt`。用 Rust（axum + tokio）寫成，內嵌網頁介面（Vite + TypeScript），**單一執行檔**。
 啟動後用瀏覽器開網址即可，像 Python 的 Flask 一樣；適合在沒有畫面的 Ubuntu（ssh）上跑。
 
-> 目前是專案骨架：伺服器、管理者權限、HTTPS、自動發佈與線上更新都已就緒，專案自己的功能接下來加入。
+> 校對功能移植自 Go 版的 sermon-proof（移植紀錄見 `doc/porting-plan.md`）。
 
 ## 安裝
 
@@ -36,6 +36,8 @@ cargo binstall transcript-studio
 
 ```bash
 transcript-studio                       # http://localhost:10021（只有本機）
+transcript-studio 講道.md [音檔.mp3]    # 開啟逐字稿（.md / .vtt）；不給音檔時找同名 mp3
+transcript-studio --no-open             # 不自動開瀏覽器
 transcript-studio --host 0.0.0.0        # 給區網用，自動啟用 HTTPS，會印出區網網址與 CA 指紋
 transcript-studio --help
 ```
@@ -57,6 +59,7 @@ transcript-studio trust --install       # 把 CA 匯入這台機器（Windows / 
 transcript-studio trust --from https://192.168.1.5:10021 --fingerprint <sha256>   # 從別台下載 CA 並比對指紋
 transcript-studio update --check        # 只查詢有沒有新版
 transcript-studio update                # 下載並替換執行檔（不重啟）
+transcript-studio export-vtt -o 輸出資料夾 檔案或資料夾...   # 由 .md 產生 .vtt（--status、--force）
 ```
 
 ### 用 tmux 在背景跑（`--start`、`--stop`）
@@ -85,15 +88,43 @@ tmux attach -t transcript-studio        # 看畫面（Ctrl+b 再按 d 離開）
 - 程式異常結束時 session 會保留畫面，方便看錯誤；`--stop` 負責清掉。
 - 新增啟動參數：只改 `start.sh` 上方的 `OPTIONS` 清單；改完要重新編譯，`--start` 才會用到新的腳本。
 
+## 校對逐字稿
+
+```bash
+transcript-studio 講道.md          # 自動配對同名 .mp3 並開瀏覽器
+transcript-studio                  # 不帶檔名：在頁面按「開啟」，或把檔案拖進來
+```
+
+逐字稿是 Markdown，每段以時間戳開頭（`[mm:ss.mmm]`）；也能開 WebVTT。點時間戳跳到該段並播放，點文字就地編輯，
+⌘S / Ctrl+S 存檔。右側列出行內的 `[疑似：詞，mm:ss.mmm]` 標記（可回聽、改字、解除），以及同資料夾的其他逐字稿。
+完整快捷鍵在頁面右側「快捷鍵」。
+
+**它做什麼、不做什麼**
+
+- 只改各段的文字；檔頭、時間戳、表格與不認得的內容原樣保留。未改動就寫出，與原檔逐位元組相同（含 BOM、CRLF／LF）。
+- 第一次存檔前複製 `X.orig.md` / `X.orig.vtt`（之後不覆蓋）；先寫暫存檔再改名；磁碟檔被外部改過就拒絕存檔。
+- 不摘要、不潤稿、不自動改字。「已校對」「已確認」記在 `X.review.json`，不寫進逐字稿，也不會自動勾。
+- 只收 UTF-8。
+- 「匯出 .vtt」按鈕（或 `export-vtt` 子命令）由 `.md` 產生同名的 WebVTT 副本；`.md` 是唯一來源，重新匯出會取代 `.vtt`。
+- 檔尾的「待人工確認清單」表格不會隨修改更新；「存疑處」清單以行內標記為準。
+- mp3 沒有 Xing/Info 標頭時，送給瀏覽器前會補上（不動原檔），跳轉才準。
+
+**開檔方式與限制**
+
+- 「開啟」「音檔」與拖曳**只能在跑伺服器的那台機器上用**：找的是它的磁碟，選檔視窗也開在它的螢幕上。
+  遠端登入後可以校對目前開著的檔案、切換同資料夾的逐字稿；沒有畫面的主機請在啟動時帶檔名。
+- 選檔視窗：macOS 用 osascript，Windows 用 PowerShell，Linux 需要 `zenity` 或 `kdialog`。
+- 所有連線看的是同一個開啟中的檔案。
+
 ## 管理者權限
 
 這是個人工具：**本機使用者就是主人，不設限制**；只有從別台機器連進來的人才分一般 / 管理。
 
 | 級別 | 內容 | 誰可以 |
 |---|---|---|
-| 一般 | 唯讀瀏覽、檢視、查詢新版 | 任何人 |
-| 管理 | 會改變狀態的操作（例如線上更新） | 本機，或已登入者 |
-| 僅本機 | 會改這台機器系統設定的操作（目前沒有） | 只有本機 |
+| 一般 | 網頁外殼、版本與更新紀錄、查詢新版 | 任何人 |
+| 管理 | 讀寫逐字稿、聽音檔、匯出、線上更新 | 本機，或已登入者 |
+| 僅本機 | 用這台機器的選檔視窗、拖曳開檔 | 只有本機 |
 
 - **本機** = 連線來源是 loopback **且** Host 是 `localhost` / `127.0.0.1` / `[::1]`。
 - **`ssh -L` 隧道進來的連線視為本機**（能 ssh 進來就是主人）。
@@ -174,7 +205,8 @@ DEV_API=http://127.0.0.1:10022 npm run dev   # 後端換了 port 時
 cd web && npm run build            # 發佈前：型別檢查 + 輸出 web/dist，然後一起 commit
 cargo test
 script/test-install.sh             # install.sh 的 JSON 解析測試（真實的 releases/latest 回應）
-script/e2e-update.sh               # 端到端：假 release server + 權限 + 線上更新 + install.sh
+script/e2e-update.sh               # 端到端：假 release server + 權限 + 線上更新 + install.sh（Linux / macOS；先 cargo build --release）
+TRANSCRIPT_STUDIO_CORPUS=資料夾 cargo test corpus   # 對真實逐字稿做 round-trip（唯讀）
 ```
 
 - 前端 `web/dist` **要 commit**：CI 與 `cargo install` 的安裝端都不需要 Node.js。
@@ -193,6 +225,12 @@ API：
 | `POST /api/login` / `POST /api/logout` | 登入 / 登出 |
 | `GET /api/update` | 查詢新版：`{current, latest, hasUpdate, canApply, url}` |
 | `POST /api/update` | 下載、替換、重啟（管理） |
+| `GET /api/state` | 目前開著的逐字稿（管理） |
+| `GET /api/audio` | 目前的音檔，支援 Range（管理） |
+| `GET /api/siblings`、`POST /api/open-sibling` | 同資料夾的逐字稿、切換（管理） |
+| `POST /api/save`、`POST /api/reload` | 存檔（`{baseHash, edits}`，衝突回 409）、重新讀取（管理） |
+| `PUT /api/review`、`POST /api/export-vtt` | 勾選狀態、匯出 `.vtt`（管理） |
+| `POST /api/pick-md`、`/api/pick-audio`、`/api/open-dropped` | 選檔視窗、拖曳開檔（僅本機） |
 | `GET /ca.crt`、`GET /trust` | CA 憑證、匯入說明（HTTPS 時） |
 
 ## 第一次推送到 GitHub

@@ -323,7 +323,7 @@ pub async fn restart_requested() {
 }
 
 /// 以同樣的參數啟動新版並結束這個程序（呼叫前請先停掉伺服器）。
-pub fn relaunch(port: u16) -> ! {
+pub fn relaunch(port: u16, env: Option<(&str, &str)>) -> ! {
     let exe = EXE
         .get()
         .cloned()
@@ -331,6 +331,7 @@ pub fn relaunch(port: u16) -> ! {
         .expect("找不到執行檔路徑");
     let mut cmd = std::process::Command::new(&exe);
     cmd.args(std::env::args_os().skip(1));
+    cmd.envs(env);
     println!("{NAME} 已更新，重新啟動中…");
     #[cfg(unix)]
     {

@@ -1,12 +1,19 @@
+mod api;
+mod audio;
 mod auth;
 mod error;
+mod filedlg;
 mod launch;
+mod locate;
+mod session;
 mod tls;
+mod transcript;
 mod update;
+mod vttexport;
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, IsTerminal};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::{
@@ -23,6 +30,8 @@ use tokio::task::JoinSet;
 
 use crate::auth::{Auth, NAME, ReqInfo};
 use crate::error::err;
+use crate::locate::Locator;
+use crate::session::Session;
 
 /// 前端 build 結果（web/dist）。debug build 時 rust-embed 直接讀磁碟，改前端不必重編 Rust。
 #[derive(RustEmbed)]
@@ -34,6 +43,8 @@ struct Assets;
 const DEFAULT_PORT: u16 = if cfg!(debug_assertions) { 10020 } else { 10021 };
 /// port 被佔用時往上找幾個，都不行再讓 OS 分配。
 const PORT_SEARCH_RANGE: u16 = 20;
+/// 線上更新重啟時，舊程序用這個環境變數交代「目前開著哪個檔」（JSON：[逐字稿, 音檔]）。
+const OPEN_ENV: &str = "TRANSCRIPT_STUDIO_OPEN";
 
 #[derive(Parser)]
 #[command(
@@ -47,6 +58,14 @@ const PORT_SEARCH_RANGE: u16 = 20;
 struct Args {
     #[command(subcommand)]
     cmd: Option<Cmd>,
+
+    /// 要開啟的逐字稿（.md / .vtt），可以再加一個音檔；不給音檔時自動找同名 mp3。
+    #[arg(value_name = "檔案", num_args = 0..=2)]
+    files: Vec<PathBuf>,
+
+    /// 啟動後不要自動開瀏覽器。
+    #[arg(long)]
+    no_open: bool,
 
     /// 監聽位址。預設只有本機；要給區網用請明確指定（會自動啟用 HTTPS）。
     /// 可指定多個：--host 127.0.0.1,192.168.1.5 或重複 --host；0.0.0.0 代表全部。
@@ -108,6 +127,21 @@ enum Cmd {
         #[arg(long)]
         check: bool,
     },
+    /// 由 .md 逐字稿產生 WebVTT 副本（.md 只讀）。
+    ExportVtt {
+        /// .md 檔，或資料夾（取裡面符合 N59_1_2_3_4-verN.md 命名的檔）。
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// 輸出資料夾。
+        #[arg(short, long)]
+        out: PathBuf,
+        /// 寫進 NOTE 的 status（.orig.md 一律是 machine-draft）。
+        #[arg(long, default_value = "proofread")]
+        status: String,
+        /// 取代已經存在的 .vtt。
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -125,8 +159,16 @@ fn main() -> anyhow::Result<()> {
             return tls::fetch_ca(&url, fingerprint.as_deref(), out);
         }
         Some(Cmd::Trust { install, sans, .. }) => return run_trust(install, &sans),
+        Some(Cmd::ExportVtt { paths, out, status, force }) => {
+            return vttexport::run_cli(&paths, &out, &status, force);
+        }
         None => {}
     }
+
+    // 線上更新重啟時開回原本的檔案。讀完就清掉（要在 tokio 多執行緒啟動前）
+    let reopen = std::env::var(OPEN_ENV).ok();
+    // SAFETY: 啟動階段只有主執行緒
+    unsafe { std::env::remove_var(OPEN_ENV) };
 
     // 線上更新後的重新啟動：等舊程序放掉 port，沿用同一個 port
     let restart = update::restart_info();
@@ -138,13 +180,47 @@ fn main() -> anyhow::Result<()> {
     // 讀密碼環境變數並移除，要在 tokio 多執行緒啟動前做
     let auth = Arc::new(Auth::init(!args.no_trust_loopback, use_tls)?);
 
+    let recent = dirs::config_dir().map(|d| d.join(NAME).join("recent-dirs.json"));
+    let session = Session::new(Locator::system(recent));
+    match reopen.and_then(|s| serde_json::from_str::<(PathBuf, Option<PathBuf>)>(&s).ok()) {
+        // 重啟後檔案可能已經不在：印警告就好，不要讓服務起不來
+        Some((md, audio)) => {
+            if let Err(e) = open_files(&session, Some(&md), audio.as_deref()) {
+                println!("警告: {e}");
+            }
+        }
+        None => {
+            let (md, audio) = args.opened_files();
+            // 只給音檔沒有意義：還沒開逐字稿不能指定音檔
+            open_files(&session, md.as_deref(), audio.as_deref())?;
+        }
+    }
+
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
-        .block_on(serve(args, auth, restart, use_tls))
+        .block_on(serve(args, auth, Arc::new(session), restart, use_tls))
 }
 
-async fn serve(args: Args, auth: Arc<Auth>, restart: Option<(u32, u16)>, use_tls: bool) -> anyhow::Result<()> {
+impl Args {
+    /// 命令列給的（逐字稿, 音檔）。
+    fn opened_files(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+        let pick = |want| self.files.iter().rev().find(|f| transcript::is_transcript_name(f) == want).cloned();
+        (pick(true), pick(false))
+    }
+}
+
+fn open_files(session: &Session, md: Option<&Path>, audio: Option<&Path>) -> anyhow::Result<()> {
+    if let Some(md) = md {
+        session.open(md).map_err(|e| anyhow::anyhow!("無法開啟: {}", e.message))?;
+    }
+    if let Some(audio) = audio {
+        session.set_audio(audio).map_err(|e| anyhow::anyhow!("無法使用音檔: {}", e.message))?;
+    }
+    Ok(())
+}
+
+async fn serve(args: Args, auth: Arc<Auth>, session: Arc<Session>, restart: Option<(u32, u16)>, use_tls: bool) -> anyhow::Result<()> {
     // 先備妥憑證，失敗就不要繼續啟動
     let material = if use_tls {
         Some(match (&args.cert, &args.key) {
@@ -163,7 +239,8 @@ async fn serve(args: Args, auth: Arc<Auth>, restart: Option<(u32, u16)>, use_tls
         // 更新紀錄原文；哪些版本要顯示由前端決定
         .route("/api/changelog", get(|| async { include_str!("../doc/Versions.md") }))
         .merge(auth::router(auth.clone()))
-        .merge(update::router(auth.clone()));
+        .merge(update::router(auth.clone()))
+        .merge(api::router(auth.clone(), session.clone()));
     if let Some(pem) = ca_pem {
         let fp = fingerprint.clone().unwrap_or_default();
         app = app
@@ -213,6 +290,19 @@ async fn serve(args: Args, auth: Arc<Auth>, restart: Option<(u32, u16)>, use_tls
         Some(m) => Some(RustlsConfig::from_pem_file(&m.cert, &m.key).await?),
         None => None,
     };
+    // 只在使用者直接執行時開：重啟、背景執行、輸出被導走、沒有圖形介面的 Linux 都不開
+    let has_display = !cfg!(target_os = "linux")
+        || std::env::var_os("DISPLAY").is_some()
+        || std::env::var_os("WAYLAND_DISPLAY").is_some();
+    if !args.no_open
+        && restart.is_none()
+        && has_display
+        && std::io::stdout().is_terminal()
+        && let Some(addr) = addrs.iter().find(|a| a.ip().is_loopback() || a.ip().is_unspecified())
+    {
+        let scheme = if use_tls { "https" } else { "http" };
+        open_browser(&format!("{scheme}://localhost:{}", addr.port()));
+    }
     // 每個監聽位址各開一個 task，任何一個結束就整個結束
     let mut servers = JoinSet::new();
     for listener in listeners {
@@ -233,10 +323,28 @@ async fn serve(args: Args, auth: Arc<Auth>, restart: Option<(u32, u16)>, use_tls
         _ = tokio::signal::ctrl_c() => println!("收到 Ctrl+C，結束"),
         _ = update::restart_requested() => {
             servers.shutdown().await;
-            update::relaunch(port);
+            let open = session.opened().and_then(|o| serde_json::to_string(&o).ok());
+            update::relaunch(port, open.as_deref().map(|v| (OPEN_ENV, v)));
         }
     }
     Ok(())
+}
+
+fn open_browser(url: &str) {
+    let (program, first): (&str, &[&str]) = if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else if cfg!(windows) {
+        ("rundll32", &["url.dll,FileProtocolHandler"])
+    } else {
+        ("xdg-open", &[])
+    };
+    // 開不了也沒關係，網址已經印出來
+    let _ = std::process::Command::new(program)
+        .args(first)
+        .arg(url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
 }
 
 fn run_trust(install: bool, sans: &[String]) -> anyhow::Result<()> {
