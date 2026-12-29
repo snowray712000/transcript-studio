@@ -9,6 +9,7 @@
 <div id="bar">
   <div id="top">
     <button id="btnOpen" data-local title="選擇逐字稿 .md / .vtt" hidden>開啟</button>
+    <button id="btnBrowse" title="從 --dir 指定的資料夾選檔案" hidden>資料夾</button>
     <button id="btnAudio" data-local title="手動選擇音檔" hidden>音檔</button>
     <span id="fileName">尚未開啟檔案</span>
     <span id="meta"></span>
@@ -94,6 +95,15 @@
       <div id="changelog-list"></div>
       <div class="actions">
         <button type="button" data-close>關閉</button>
+      </div>
+    </dialog>
+
+    <dialog id="browse-dialog" aria-labelledby="browse-title">
+      <h3 id="browse-title">選擇檔案</h3>
+      <p id="browse-path" class="muted"></p>
+      <ul id="browse-list"></ul>
+      <div class="actions">
+        <button type="button" class="ghost" id="browse-close">關閉</button>
       </div>
     </dialog>
 

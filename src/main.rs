@@ -1,6 +1,7 @@
 mod api;
 mod audio;
 mod auth;
+mod browse;
 mod error;
 mod filedlg;
 mod launch;
@@ -62,6 +63,10 @@ struct Args {
     /// 要開啟的逐字稿（.md / .vtt），可以再加一個音檔；不給音檔時自動找同名 mp3。
     #[arg(value_name = "檔案", num_args = 0..=2)]
     files: Vec<PathBuf>,
+
+    /// 讓頁面從這個資料夾（含子資料夾）選逐字稿與音檔；遠端登入後也能用。
+    #[arg(long, value_name = "資料夾")]
+    dir: Option<PathBuf>,
 
     /// 啟動後不要自動開瀏覽器。
     #[arg(long)]
@@ -181,7 +186,11 @@ fn main() -> anyhow::Result<()> {
     let auth = Arc::new(Auth::init(!args.no_trust_loopback, use_tls)?);
 
     let recent = dirs::config_dir().map(|d| d.join(NAME).join("recent-dirs.json"));
-    let session = Session::new(Locator::system(recent));
+    let mut session = Session::new(Locator::system(recent));
+    if let Some(dir) = &args.dir {
+        anyhow::ensure!(dir.is_dir(), "--dir 不是資料夾: {}", dir.display());
+        session.set_root(dir);
+    }
     match reopen.and_then(|s| serde_json::from_str::<(PathBuf, Option<PathBuf>)>(&s).ok()) {
         // 重啟後檔案可能已經不在：印警告就好，不要讓服務起不來
         Some((md, audio)) => {
@@ -273,6 +282,9 @@ async fn serve(args: Args, auth: Arc<Auth>, session: Arc<Session>, restart: Opti
         println!("port {} 已被佔用，改用 {port}", args.port);
     }
     print_urls(&addrs, material.as_ref(), fingerprint.as_deref());
+    if let Some(root) = session.root() {
+        println!("  可選檔案的資料夾: {}", root.display());
+    }
     if auth.is_default {
         if all_loopback(&args.host) {
             println!("提示: 管理密碼仍是預設的 `{}`，可用 transcript-studio --start 互動模式設定", auth::DEFAULT_PASSWORD);

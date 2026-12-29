@@ -2,6 +2,7 @@
 
 import { $, api, ApiError, post, toast } from './api';
 import { buildList, endEdit, refreshAll, restoreDraft, saveDraft, setReview, startEdit } from './editor';
+import { setupBrowse } from './browse';
 import { audio, gotoSeg, nextSuspect, savePos, seekBy, setAudio, setupPlayer, stepSpeed, togglePlay } from './player';
 import { allSuspects, state, type Snapshot } from './state';
 import { drafts, renderSuspects } from './suspects';
@@ -64,6 +65,31 @@ async function pickTranscript() {
     if (!st.hasAudio) toast('找不到對應的 mp3，請按「音檔」');
   } catch (e) {
     alert((e as Error).message);
+  }
+}
+
+/** 從 `--dir` 資料夾選到的檔案。回傳是否成功。 */
+async function openFile(path: string): Promise<boolean> {
+  const isTranscript = /\.(md|vtt)$/i.test(path);
+  if (isTranscript) {
+    if (!confirmDiscard()) return false;
+    savePos();
+    audio.pause();
+  } else if (!state.s?.open) {
+    toast('請先開啟逐字稿');
+    return false;
+  }
+  try {
+    const st = await post<Snapshot>('/api/open-file', { path });
+    if (!isTranscript) adoptAudio(st);
+    else {
+      adopt(st);
+      if (!st.hasAudio) toast('找不到對應的 mp3，請按「資料夾」選音檔');
+    }
+    return true;
+  } catch (e) {
+    if (!needsLogin(e)) alert((e as Error).message);
+    return false;
   }
 }
 
@@ -252,6 +278,7 @@ function onKey(e: KeyboardEvent) {
 export function setupTranscript(onNeedLogin: () => void) {
   onUnauthorized = onNeedLogin;
   setupPlayer();
+  setupBrowse(openFile);
   $('btnOpen').onclick = () => void pickTranscript();
   $('btnAudio').onclick = () => void pickAudio();
   $('btnSave').onclick = () => {

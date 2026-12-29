@@ -12,6 +12,7 @@
 # `transcript-studio --start` 執行的就是這支（編進執行檔，見 src/launch.rs）。
 # 上次的輸入記在 .start.env（不含密碼）。只用 bash 3.2 相容語法（macOS 內建 bash）。
 set -euo pipefail
+CALL_DIR=$PWD # 相對路徑的選項以使用者下指令的地方為準
 cd "$(dirname "$0")"
 
 APP=transcript-studio
@@ -31,10 +32,12 @@ fi
 
 # ---------------------------------------------------------------- 選項清單
 # 新增參數只改這張清單。欄位以 | 分隔：
-#   變數名（也是環境變數名）| 提示文字 | 預設值 | 對應的命令列參數 | 固定選項（空白分隔；空 = 自由輸入；@hosts = 本機位址清單，可多選）
+#   變數名（也是環境變數名）| 提示文字 | 預設值 | 對應的命令列參數 | 固定選項（空白分隔；空 = 自由輸入；@hosts = 本機位址清單，可多選；@dir = 資料夾，可留空）
+# 值是空的選項不會傳給程式。
 OPTIONS=(
   "START_HOST|監聽位址（127.0.0.1 以外會自動啟用 HTTPS）|127.0.0.1|--host|@hosts"
   "START_PORT|Port|10021|--port|"
+  "START_DIR|可選檔案的資料夾（留空 = 不指定；輸入 - 清除）||--dir|@dir"
   # 例："START_MODEL|LLM 模型名稱|qwen3:8b|--model|"
 )
 
@@ -205,7 +208,7 @@ if [ $YES = 0 ]; then
     if [ "$choices" = @hosts ]; then
       pick_hosts "$prompt" "$cur"
       cur=$PICKED
-    elif [ -n "$choices" ]; then
+    elif [ -n "$choices" ] && [ "$choices" != @dir ]; then
       echo "${prompt}："
       i=0
       for c in $choices; do
@@ -241,6 +244,21 @@ fi
 
 check_hosts "$START_HOST"
 
+# 資料夾選項轉成絕對路徑（存進 .start.env、重開時才不會跑掉），不存在就在關掉舊服務之前停下
+for opt in "${OPTIONS[@]}"; do
+  IFS='|' read -r var prompt def flag choices <<<"$opt"
+  [ "$choices" = @dir ] || continue
+  val=${!var}
+  case "$val" in
+    ''|-) val="" ;;
+    "~"|"~/"*) val=$HOME${val#"~"} ;;
+    /*) ;;
+    *) val=$CALL_DIR/$val ;;
+  esac
+  [ -z "$val" ] || [ -d "$val" ] || die "${flag} 不是資料夾: ${val}"
+  printf -v "$var" '%s' "$val"
+done
+
 # 記住這次的輸入（不含密碼）
 {
   echo "# ./start.sh 上次的輸入（自動產生，不含密碼）"
@@ -254,7 +272,7 @@ check_hosts "$START_HOST"
 ARGS=(--no-open) # 背景執行不開瀏覽器
 for opt in "${OPTIONS[@]}"; do
   IFS='|' read -r var prompt def flag choices <<<"$opt"
-  ARGS+=("$flag" "${!var}")
+  if [ -n "${!var}" ]; then ARGS+=("$flag" "${!var}"); fi
 done
 
 if [ -n "$BIN" ]; then

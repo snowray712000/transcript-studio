@@ -38,12 +38,14 @@ cargo binstall transcript-studio
 transcript-studio                       # http://localhost:10021（只有本機）
 transcript-studio 講道.md [音檔.mp3]    # 開啟逐字稿（.md / .vtt）；不給音檔時找同名 mp3
 transcript-studio --no-open             # 不自動開瀏覽器
+transcript-studio --dir ~/講道          # 在頁面上從這個資料夾選檔案
 transcript-studio --host 0.0.0.0        # 給區網用，自動啟用 HTTPS，會印出區網網址與 CA 指紋
 transcript-studio --help
 ```
 
 | 參數 | 說明 |
 |---|---|
+| `--dir` | 讓頁面按「資料夾」從這裡（含子資料夾）選逐字稿與音檔。本機與登入的遠端都能用；看不到資料夾以外與隱藏檔。`--start` 會記在 `.start.env`，要取消用 `--dir ""` |
 | `--host` | 預設 `127.0.0.1`（只有本機）。可指定多個（`--host 127.0.0.1,192.168.1.5` 或重複指定），同一個 port 一起監聽；`0.0.0.0` = 全部介面。有任何非 loopback 位址就全部走 HTTPS |
 | `--port` | 預設 **10021**（release）/ **10020**（debug 建置），開發版與已安裝的穩定版可同時跑。被佔用時往上找最多 20 個（多個位址時整組一起換），都不行讓 OS 分配 |
 | `--https` / `--http` | 強制開 / 關 HTTPS（預設：host 非 loopback 時自動開） |
@@ -112,7 +114,8 @@ transcript-studio                  # 不帶檔名：在頁面按「開啟」，�
 **開檔方式與限制**
 
 - 「開啟」「音檔」與拖曳**只能在跑伺服器的那台機器上用**：找的是它的磁碟，選檔視窗也開在它的螢幕上。
-  遠端登入後可以校對目前開著的檔案、切換同資料夾的逐字稿；沒有畫面的主機請在啟動時帶檔名。
+  遠端登入後可以校對目前開著的檔案、切換同資料夾的逐字稿；沒有畫面的主機請在啟動時帶檔名，
+  或用 `--dir` 指定資料夾，在頁面上選（遠端也能用）。
 - 選檔視窗：macOS 用 osascript，Windows 用 PowerShell，Linux 需要 `zenity` 或 `kdialog`。
 - 所有連線看的是同一個開啟中的檔案。
 
@@ -228,6 +231,7 @@ API：
 | `GET /api/state` | 目前開著的逐字稿（管理） |
 | `GET /api/audio` | 目前的音檔，支援 Range（管理） |
 | `GET /api/siblings`、`POST /api/open-sibling` | 同資料夾的逐字稿、切換（管理） |
+| `GET /api/browse?dir=`、`POST /api/open-file` | 列出、開啟 `--dir` 資料夾裡的檔案（管理） |
 | `POST /api/save`、`POST /api/reload` | 存檔（`{baseHash, edits}`，衝突回 409）、重新讀取（管理） |
 | `PUT /api/review`、`POST /api/export-vtt` | 勾選狀態、匯出 `.vtt`（管理） |
 | `POST /api/pick-md`、`/api/pick-audio`、`/api/open-dropped` | 選檔視窗、拖曳開檔（僅本機） |

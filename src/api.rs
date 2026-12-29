@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, FromRequest, Request, State},
+    extract::{DefaultBodyLimit, FromRequest, Query, Request, State},
     http::{Method, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -35,6 +35,8 @@ pub fn router(auth: Arc<Auth>, session: Arc<Session>) -> Router {
         .route("/api/state", get(get_state))
         .route("/api/siblings", get(get_siblings))
         .route("/api/audio", get(get_audio))
+        .route("/api/browse", get(get_browse))
+        .route("/api/open-file", post(post_open_file))
         .route("/api/pick-md", post(post_pick_transcript))
         .route("/api/pick-audio", post(post_pick_audio))
         .route("/api/open-dropped", post(post_open_dropped))
@@ -108,6 +110,33 @@ async fn post_open_sibling(State(app): State<App>, req: ReqInfo, request: Reques
     let OpenSibling { name } = body(request).await?;
     blocking(move || {
         app.session.open_sibling(&name)?;
+        Ok(reply(app.session.snapshot()))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Browse {
+    #[serde(default)]
+    dir: String,
+}
+
+// `--dir` 的瀏覽是啟動者明確開放的範圍，登入的遠端也能用（沒有畫面的主機靠它選檔）。
+async fn get_browse(State(app): State<App>, req: ReqInfo, Query(Browse { dir }): Query<Browse>) -> Reply {
+    app.auth.guard(&req, Level::Admin, false).await?;
+    blocking(move || app.session.browse(&dir).map(reply)).await
+}
+
+#[derive(Deserialize)]
+struct OpenFile {
+    path: String,
+}
+
+async fn post_open_file(State(app): State<App>, req: ReqInfo, request: Request) -> Reply {
+    app.auth.guard(&req, Level::Admin, true).await?;
+    let OpenFile { path } = body(request).await?;
+    blocking(move || {
+        app.session.open_file(&path)?;
         Ok(reply(app.session.snapshot()))
     })
     .await
@@ -221,13 +250,15 @@ mod tests {
 
     const LOCAL_ONLY: [&str; 3] = ["/api/pick-md", "/api/pick-audio", "/api/open-dropped"];
 
-    const ENDPOINTS: [(&str, &str, &str); 11] = [
+    const ENDPOINTS: [(&str, &str, &str); 13] = [
         ("POST", "/api/pick-md", "{}"),
         ("POST", "/api/pick-audio", "{}"),
         ("POST", "/api/open-dropped", r#"{"files":[]}"#),
         ("GET", "/api/state", ""),
         ("GET", "/api/siblings", ""),
         ("GET", "/api/audio", ""),
+        ("GET", "/api/browse?dir=..", ""),
+        ("POST", "/api/open-file", r#"{"path":"sample-ver1.md"}"#),
         ("POST", "/api/open-sibling", r#"{"name":"sample-ver1.md"}"#),
         ("POST", "/api/reload", "{}"),
         ("POST", "/api/save", r#"{"baseHash":"x","edits":[]}"#),

@@ -12,6 +12,7 @@ use std::sync::{Mutex, MutexGuard};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
+use crate::browse::{self, Entry};
 use crate::error::{ApiError, err};
 use crate::locate::{self, Locator, Query};
 use crate::transcript::{self, Document, Kv, Review};
@@ -88,6 +89,15 @@ pub struct ExportResult {
     pub unchanged: bool,
 }
 
+/// `--dir` 資料夾的一層。沒指定 `--dir` 時 `root` 是空字串。
+#[derive(Debug, Default, Serialize)]
+pub struct Listing {
+    pub root: String,
+    /// 相對於 `root`，`/` 分隔；空字串是根資料夾。
+    pub dir: String,
+    pub entries: Vec<Entry>,
+}
+
 struct Open {
     path: PathBuf,
     audio: Option<PathBuf>,
@@ -110,6 +120,8 @@ pub struct Dropped {
 pub struct Session {
     current: Mutex<Option<Open>>,
     locator: Locator,
+    /// `--dir`：頁面可以瀏覽的資料夾。
+    root: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -208,7 +220,39 @@ impl Open {
 
 impl Session {
     pub fn new(locator: Locator) -> Self {
-        Self { current: Mutex::default(), locator }
+        Self { current: Mutex::default(), locator, root: None }
+    }
+
+    pub fn set_root(&mut self, dir: &Path) {
+        self.root = Some(transcript::absolute_clean(dir));
+    }
+
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
+    /// 列出 `--dir` 底下的一層。
+    pub fn browse(&self, dir: &str) -> Result<Listing, ApiError> {
+        let Some(root) = self.root() else { return Ok(Listing::default()) };
+        let path = browse::resolve(root, dir).ok_or_else(|| err(StatusCode::NOT_FOUND, format!("沒有這個資料夾：{dir}")))?;
+        Ok(Listing {
+            root: root.to_string_lossy().into_owned(),
+            dir: dir.to_string(),
+            entries: browse::list(root, &path).map_err(internal)?,
+        })
+    }
+
+    /// 開啟 `--dir` 底下的檔案：逐字稿就開啟，音檔就套用到目前的逐字稿。
+    pub fn open_file(&self, relative: &str) -> Result<(), ApiError> {
+        let root = self.root().ok_or_else(|| bad("啟動時沒有指定 --dir"))?;
+        let path = browse::resolve(root, relative)
+            .filter(|p| p.is_file())
+            .ok_or_else(|| err(StatusCode::NOT_FOUND, format!("沒有這個檔案：{relative}")))?;
+        match drop_kind(&name_of(&path)) {
+            Some(DropKind::Transcript) => self.open(&path),
+            Some(DropKind::Audio) => self.set_audio(&path),
+            None => Err(bad("只能開啟 .md／.vtt 與 mp3／m4a／wav")),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Open>> {
@@ -553,6 +597,23 @@ mod tests {
         s.open_dropped(&[dropped(&dir.path().join("sample.mp3"))], &[]).unwrap();
         assert_eq!(s.snapshot().audio_name, "sample.mp3");
         assert_eq!((drop_kind("a.VTT"), drop_kind("a.txt")), (Some(DropKind::Transcript), None));
+    }
+
+    #[test]
+    fn files_under_root() {
+        let (dir, md, _) = sample("sample-ver1.md");
+        let mut s = Session::default();
+        assert_eq!(s.browse("").unwrap().root, "");
+        assert!(s.open_file("sample-ver1.md").is_err());
+        s.set_root(dir.path());
+        assert_eq!(s.browse("").unwrap().entries.len(), 2);
+        assert!(s.open_file("sample.mp3").is_err(), "還沒開逐字稿");
+        s.open_file("sample-ver1.md").unwrap();
+        assert_eq!(s.snapshot().md_name, name_of(&md));
+        fs::write(dir.path().join("other.mp3"), b"x").unwrap();
+        s.open_file("other.mp3").unwrap();
+        assert_eq!(s.snapshot().audio_name, "other.mp3");
+        assert!(s.open_file("../x.md").is_err() && s.browse("..").is_err());
     }
 
     #[test]
