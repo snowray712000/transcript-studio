@@ -4,9 +4,10 @@ import { $, api, load, store } from './api';
 
 interface Entry {
   name: string;
-  kind: 'dir' | 'transcript' | 'audio';
+  kind: 'dir' | 'transcript' | 'draft' | 'audio';
   hasAudio: boolean;
   hasOrig: boolean;
+  hasFinal: boolean;
 }
 
 interface Listing {
@@ -44,7 +45,13 @@ function render({ root, dir, entries }: Listing) {
   const rows = entries.map((e) => {
     if (e.kind === 'dir') return row(`📁 ${e.name}`, '', () => void show(join(e.name)));
     const tags =
-      e.kind === 'audio' ? ['音檔'] : [!e.hasAudio && '無音檔', e.hasOrig && '已存過'].filter(Boolean);
+      e.kind === 'audio'
+        ? ['音檔']
+        : [
+            e.kind === 'draft' && (e.hasFinal ? 'AI 初稿 → 開定稿' : 'AI 初稿'),
+            !e.hasAudio && '無音檔',
+            e.hasOrig && '已存過',
+          ].filter(Boolean);
     return row(`${e.kind === 'audio' ? '🎵' : '📄'} ${e.name}`, tags.join(' · '), async () => {
       if (await open(join(e.name))) $<HTMLDialogElement>('browse-dialog').close();
     });

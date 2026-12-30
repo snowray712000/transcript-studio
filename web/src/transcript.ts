@@ -85,6 +85,7 @@ async function openFile(path: string): Promise<boolean> {
     else {
       adopt(st);
       if (!st.hasAudio) toast('找不到對應的 mp3，請按「資料夾」選音檔');
+      else if (/\.orig\.(md|vtt)$/i.test(path)) toast(`已開啟 ${st.mdName}（AI 初稿保持不動）`);
     }
     return true;
   } catch (e) {
@@ -137,7 +138,7 @@ async function refreshFiles() {
       const name = document.createElement('span');
       name.textContent = f.name;
       li.append(name);
-      const tags = [!f.hasAudio && '無音檔', f.hasOrig && '已存過'].filter(Boolean);
+      const tags = [/\.orig\.(md|vtt)$/i.test(f.name) && 'AI 初稿', !f.hasAudio && '無音檔', f.hasOrig && '已存過'].filter(Boolean);
       if (tags.length) {
         const t = document.createElement('span');
         t.className = 'tag' + (f.hasAudio ? '' : ' warn');

@@ -27,6 +27,14 @@ pub fn orig_path(transcript: &Path) -> PathBuf {
     with_name(transcript, |stem, ext| format!("{stem}.orig{ext}"))
 }
 
+/// 有初稿 `.orig` 而且內容已經不同（改過）。
+pub fn was_edited(transcript: &Path) -> bool {
+    match (std::fs::read(orig_path(transcript)), std::fs::read(transcript)) {
+        (Ok(orig), Ok(current)) => orig != current,
+        _ => false,
+    }
+}
+
 /// 勾選狀態：`X.md` → `X.review.json`，`X.vtt` → `X.vtt.review.json`
 /// （保留副檔名，同名的 .md 與 .vtt 才不會共用一份）。
 pub fn review_path(transcript: &Path) -> PathBuf {

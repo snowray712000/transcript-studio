@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -73,7 +74,7 @@ pub struct Edit {
 pub struct Sibling {
     pub name: String,
     pub has_audio: bool,
-    /// 存過至少一次（有 `.orig`）。
+    /// 改過（內容和 `.orig` 不同）。
     pub has_orig: bool,
     pub current: bool,
 }
@@ -159,18 +160,40 @@ fn name_of(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-/// 清單要列出的檔名：.md / .vtt，不含備份與隱藏檔（macOS 的 `._X.md`）。
-fn is_sibling_name(name: &str) -> bool {
+/// 清單要列出的檔案：.md / .vtt，不含隱藏檔（macOS 的 `._X.md`）。
+/// 初稿 `.orig` 只在還沒有定稿時列出。
+fn is_sibling(dir: &Path, name: &str) -> bool {
     let p = Path::new(name);
-    !name.starts_with('.') && transcript::is_transcript_name(p) && !transcript::is_orig_name(p)
+    !name.starts_with('.')
+        && transcript::is_transcript_name(p)
+        && transcript::final_path(&dir.join(name)).is_none_or(|f| !f.exists())
+}
+
+/// 選到初稿 `X.orig.md` 時要開的是定稿 `X.md`：沒有就複製一份初稿。初稿本身永遠不改。
+fn start_from_draft(path: &Path) -> Result<PathBuf, ApiError> {
+    let Some(target) = transcript::final_path(path) else { return Ok(path.to_path_buf()) };
+    if target.exists() {
+        return Ok(target);
+    }
+    let fail = |e: std::io::Error| bad(format!("無法由 {} 建立 {}: {e}", name_of(path), name_of(&target)));
+    let bytes = fs::read(path).map_err(fail)?;
+    // 讀不懂的檔案不要複製出定稿
+    let text = transcript::decode(&bytes).map_err(|e| bad(e.to_string()))?;
+    transcript::parse_by_name(path, text).map_err(|e| bad(e.to_string()))?;
+    let mut file = match fs::File::create_new(&target) {
+        Ok(f) => f,
+        Err(e) => return Err(fail(e)),
+    };
+    if let Err(e) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
+        let _ = fs::remove_file(&target);
+        return Err(fail(e));
+    }
+    Ok(target)
 }
 
 impl Open {
     /// 讀入一份逐字稿並配對音檔。
     fn load(path: &Path) -> Result<Self, ApiError> {
-        if transcript::is_orig_name(path) {
-            return Err(bad("這是備份檔 (.orig.md / .orig.vtt)，請選原本的逐字稿"));
-        }
         if !transcript::is_transcript_name(path) {
             return Err(bad("不是 .md 或 .vtt 檔"));
         }
@@ -248,6 +271,13 @@ impl Session {
         let path = browse::resolve(root, relative)
             .filter(|p| p.is_file())
             .ok_or_else(|| err(StatusCode::NOT_FOUND, format!("沒有這個檔案：{relative}")))?;
+        // 初稿對應的定稿若已存在，也要在 --dir 裡面（可能是指到外面的 symlink）
+        if let Some(target) = transcript::final_path(Path::new(relative))
+            && root.join(&target).symlink_metadata().is_ok()
+            && target.to_str().and_then(|t| browse::resolve(root, t)).is_none()
+        {
+            return Err(err(StatusCode::NOT_FOUND, format!("沒有這個檔案：{}", target.display())));
+        }
         match drop_kind(&name_of(&path)) {
             Some(DropKind::Transcript) => self.open(&path),
             Some(DropKind::Audio) => self.set_audio(&path),
@@ -265,8 +295,9 @@ impl Session {
     }
 
     /// 開啟 `.md` / `.vtt`。失敗時原本開著的檔案不變。
+    /// 給初稿 `.orig.*` 時開的是定稿，見 [`start_from_draft`]。
     pub fn open(&self, path: &Path) -> Result<(), ApiError> {
-        let next = Open::load(path)?;
+        let next = Open::load(&start_from_draft(&transcript::absolute_clean(path))?)?;
         for file in [Some(&next.path), next.audio.as_ref()].into_iter().flatten() {
             self.locator.remember(file);
         }
@@ -353,13 +384,13 @@ impl Session {
         for entry in fs::read_dir(dir).map_err(internal)? {
             let entry = entry.map_err(internal)?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if entry.file_type().map_err(internal)?.is_dir() || !is_sibling_name(&name) {
+            if entry.file_type().map_err(internal)?.is_dir() || !is_sibling(dir, &name) {
                 continue;
             }
             let path = dir.join(&name);
             out.push(Sibling {
                 has_audio: transcript::pair_audio(&path).is_some(),
-                has_orig: transcript::orig_path(&path).exists(),
+                has_orig: transcript::was_edited(&path),
                 current: path == current,
                 name,
             });
@@ -371,7 +402,8 @@ impl Session {
     /// 切換到同資料夾的另一份。只收純檔名，不能跳出這個資料夾。
     pub fn open_sibling(&self, name: &str) -> Result<(), ApiError> {
         let current = self.current_path().ok_or_else(not_open)?;
-        if Path::new(name).file_name().is_none_or(|n| n != name) || !is_sibling_name(name) {
+        let dir = current.parent().unwrap_or(Path::new("."));
+        if Path::new(name).file_name().is_none_or(|n| n != name) || !is_sibling(dir, name) {
             return Err(bad(format!("不是同資料夾的逐字稿：{name}")));
         }
         self.open(&current.with_file_name(name))
@@ -493,7 +525,9 @@ mod tests {
         assert!(fs::read_to_string(&md).unwrap().contains("改過的一段"));
 
         assert_eq!(code(s.save(&st.hash, edit(1, "x")).unwrap_err()), Some("conflict"));
-        assert!(s.open(&transcript::orig_path(&md)).is_err());
+        // 選初稿開的是定稿，已經改過的定稿不會被蓋掉
+        s.open(&transcript::orig_path(&md)).unwrap();
+        assert_eq!(s.snapshot().segments[2].body, "改過的一段");
     }
 
     #[test]
@@ -551,6 +585,7 @@ mod tests {
         for name in ["A_10-ver1.md", "A_2-ver1.vtt", "A_2-ver1.orig.vtt", "._A.md", "notes.txt"] {
             fs::write(dir.path().join(name), &src).unwrap();
         }
+        fs::write(dir.path().join("A_2-ver1.orig.vtt"), b"draft").unwrap(); // 和定稿不同 = 改過
         fs::create_dir(dir.path().join("sub.md")).unwrap();
         let s = Session::default();
         assert!(s.siblings().unwrap().is_empty());
@@ -597,6 +632,34 @@ mod tests {
         s.open_dropped(&[dropped(&dir.path().join("sample.mp3"))], &[]).unwrap();
         assert_eq!(s.snapshot().audio_name, "sample.mp3");
         assert_eq!((drop_kind("a.VTT"), drop_kind("a.txt")), (Some(DropKind::Transcript), None));
+    }
+
+    #[test]
+    fn opening_a_draft_creates_the_final() {
+        let (dir, md, src) = sample("sample-ver1.md");
+        let draft = transcript::orig_path(&md);
+        fs::rename(&md, &draft).unwrap();
+        let s = Session::default();
+        // 同資料夾清單列出還沒有定稿的初稿
+        fs::write(dir.path().join("x.md"), &src).unwrap();
+        s.open(&dir.path().join("x.md")).unwrap();
+        assert!(s.siblings().unwrap().iter().any(|f| f.name == "sample-ver1.orig.md"));
+
+        s.open_sibling("sample-ver1.orig.md").unwrap();
+        assert_eq!(s.snapshot().md_name, "sample-ver1.md");
+        assert_eq!(fs::read(&md).unwrap(), src);
+        let list = s.siblings().unwrap();
+        assert!(list.iter().all(|f| f.name != "sample-ver1.orig.md" && !f.has_orig));
+
+        let hash = s.snapshot().hash;
+        s.save(&hash, edit(2, "改過")).unwrap();
+        assert_eq!(fs::read(&draft).unwrap(), src, "初稿不動");
+        assert!(s.siblings().unwrap().iter().any(|f| f.has_orig));
+
+        // 讀不懂的初稿不會生出定稿
+        fs::write(dir.path().join("bad.orig.vtt"), b"not vtt").unwrap();
+        assert!(s.open(&dir.path().join("bad.orig.vtt")).is_err());
+        assert!(!dir.path().join("bad.vtt").exists());
     }
 
     #[test]

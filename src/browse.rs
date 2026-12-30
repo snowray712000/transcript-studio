@@ -16,6 +16,8 @@ use crate::transcript;
 pub enum EntryKind {
     Dir,
     Transcript,
+    /// AI 初稿 `.orig.md` / `.orig.vtt`。
+    Draft,
     Audio,
 }
 
@@ -24,10 +26,12 @@ pub enum EntryKind {
 pub struct Entry {
     pub name: String,
     pub kind: EntryKind,
-    /// 只有逐字稿：找得到同名 mp3。
+    /// 逐字稿與初稿：找得到同名 mp3。
     pub has_audio: bool,
-    /// 只有逐字稿：存過至少一次（有 `.orig`）。
+    /// 只有逐字稿：改過（內容和 `.orig` 不同）。
     pub has_orig: bool,
+    /// 只有初稿：已經有定稿。
+    pub has_final: bool,
 }
 
 /// 根資料夾內的相對路徑轉成實際路徑。空字串是根資料夾本身。不合法或不存在回 `None`。
@@ -49,7 +53,7 @@ fn kind_of(path: &Path) -> Option<EntryKind> {
         return Some(EntryKind::Dir);
     }
     if transcript::is_transcript_name(path) {
-        return (!transcript::is_orig_name(path)).then_some(EntryKind::Transcript);
+        return Some(if transcript::is_orig_name(path) { EntryKind::Draft } else { EntryKind::Transcript });
     }
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     matches!(ext.as_str(), "mp3" | "m4a" | "wav").then_some(EntryKind::Audio)
@@ -72,8 +76,9 @@ pub fn list(root: &Path, dir: &Path) -> io::Result<Vec<Entry>> {
         let Some(kind) = kind_of(&path) else { continue };
         let is_transcript = kind == EntryKind::Transcript;
         out.push(Entry {
-            has_audio: is_transcript && transcript::pair_audio(&path).is_some(),
-            has_orig: is_transcript && transcript::orig_path(&path).exists(),
+            has_audio: (is_transcript || kind == EntryKind::Draft) && transcript::pair_audio(&path).is_some(),
+            has_orig: is_transcript && transcript::was_edited(&path),
+            has_final: transcript::final_path(&path).is_some_and(|f| f.exists()),
             name,
             kind,
         });
@@ -115,9 +120,9 @@ mod tests {
         let (_dir, root) = tree();
         let got = list(&root, &root).unwrap();
         let names: Vec<_> = got.iter().map(|e| (e.name.as_str(), e.kind)).collect();
-        use EntryKind::{Audio, Dir, Transcript};
-        assert_eq!(names, [("子資料夾", Dir), ("a-ver1.md", Transcript), ("a.mp3", Audio), ("b.VTT", Transcript)]);
-        assert!(got[1].has_audio && got[1].has_orig && !got[3].has_audio);
+        use EntryKind::{Audio, Dir, Draft, Transcript};
+        assert_eq!(names, [("子資料夾", Dir), ("a-ver1.md", Transcript), ("a-ver1.orig.md", Draft), ("a.mp3", Audio), ("b.VTT", Transcript)]);
+        assert!(got[1].has_audio && !got[1].has_orig && got[2].has_final && got[2].has_audio && !got[4].has_audio);
     }
 
     #[cfg(unix)]

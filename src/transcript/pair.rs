@@ -40,6 +40,15 @@ pub fn is_orig_name(path: &Path) -> bool {
     n.ends_with(".orig.md") || n.ends_with(".orig.vtt")
 }
 
+/// 初稿 `X.orig.md` 對應的定稿 `X.md`（`.vtt` 同理）。不是初稿回 `None`。
+pub fn final_path(draft: &Path) -> Option<PathBuf> {
+    if !is_orig_name(draft) {
+        return None;
+    }
+    let (stem, ext) = split_ext(file_name(draft));
+    Some(draft.with_file_name(format!("{}{ext}", &stem[..stem.len() - ".orig".len()])))
+}
+
 pub fn is_vtt_name(path: &Path) -> bool {
     split_ext(file_name(path)).1.eq_ignore_ascii_case(".vtt")
 }
@@ -95,6 +104,13 @@ mod tests {
             assert_eq!(got, Some(dir.path().join(want)), "{md}");
         }
         assert_eq!(pair_audio(&dir.path().join("other-ver1.md")), None);
+    }
+
+    #[test]
+    fn final_of_draft() {
+        for (draft, want) in [("d/a-ver1.orig.md", Some("d/a-ver1.md")), ("X.ORIG.vtt", Some("X.vtt")), ("a.md", None)] {
+            assert_eq!(final_path(Path::new(draft)), want.map(PathBuf::from), "{draft}");
+        }
     }
 
     #[test]

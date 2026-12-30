@@ -29,7 +29,7 @@ cargo binstall transcript-studio
 
 - `install.sh` 預設裝到 `~/.local/bin`（`INSTALL_DIR=...` 可改），不在 PATH 時會印提示，不會改你的 shell 設定檔。
 - `install.ps1` 裝到 `%LOCALAPPDATA%\transcript-studio` 並加進使用者 PATH（不需系統管理員）。
-- 指定版本：`VERSION=v0.1.0`（兩者皆可用）。
+- 指定版本：`VERSION=v1.1.1`（兩者皆可用）。
 - 支援平台：Linux x86_64 / aarch64（musl 靜態連結）、Windows x86_64 / aarch64、macOS x86_64 / aarch64。
 
 ## 使用
@@ -105,6 +105,7 @@ transcript-studio                  # 不帶檔名：在頁面按「開啟」，�
 
 - 只改各段的文字；檔頭、時間戳、表格與不認得的內容原樣保留。未改動就寫出，與原檔逐位元組相同（含 BOM、CRLF／LF）。
 - 第一次存檔前複製 `X.orig.md` / `X.orig.vtt`（之後不覆蓋）；先寫暫存檔再改名；磁碟檔被外部改過就拒絕存檔。
+- 選初稿 `X.orig.md`（`.vtt` 同理）時開的是 `X.md`：還沒有就複製一份初稿，初稿本身不改。
 - 不摘要、不潤稿、不自動改字。「已校對」「已確認」記在 `X.review.json`，不寫進逐字稿，也不會自動勾。
 - 只收 UTF-8。
 - 「匯出 .vtt」按鈕（或 `export-vtt` 子命令）由 `.md` 產生同名的 WebVTT 副本；`.md` 是唯一來源，重新匯出會取代 `.vtt`。

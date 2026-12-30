@@ -8,8 +8,8 @@ mod vtt;
 mod vttdoc;
 
 pub use doc::{Document, Format, normalize_eol, parse};
-pub use pair::{absolute_clean, is_orig_name, is_transcript_name, is_vtt_name, pair_audio};
-pub use save::{Review, hash, load_review, orig_path, save, save_review, write_atomic};
+pub use pair::{absolute_clean, final_path, is_orig_name, is_transcript_name, is_vtt_name, pair_audio};
+pub use save::{Review, hash, load_review, orig_path, save, save_review, was_edited, write_atomic};
 pub use vtt::{Kv, format_vtt_time, from_document, parse_vtt};
 pub use vttdoc::parse_vtt_doc;
 
